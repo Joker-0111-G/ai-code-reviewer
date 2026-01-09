@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 代码审查工具</title>
+    <style>
+        /* 样式基本不变 */
+        body { font-family: Arial, sans-serif; margin: 20px; background: #f4f4f4; }
+        .container { max-width: 400px; margin: auto; padding: 20px; background: #fff; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); margin-top: 20px; }
+        h2 { text-align: center; }
+        .form-group { margin-bottom: 15px; }
+        label { display: block; margin-bottom: 5px; font-weight: bold; }
+        input[type="email"], input[type="password"], input[type="text"], select {
+            width: 95%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;
+        }
+        button { width: 100%; padding: 10px; background-color: #007bff; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 16px; }
+        button:hover { background-color: #0056b3; }
+        #message { padding: 10px; border-radius: 4px; display: none; }
+        .success { background: #d4edda; color: #155724; }
+        .error { background: #f8d7da; color: #721c24; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>注册</h2>
+    <form id="registerForm">
+        <div class="form-group">
+            <label for="regEmail">邮箱:</label>
+            <input type="email" id="regEmail" required>
+        </div>
+        <div class="form-group">
+            <label for="regPassword">密码 (至少8位):</label>
+            <input type="password" id="regPassword" required>
+        </div>
+        <button type="submit">注册</button>
+    </form>
+</div>
+
+<div class="container">
+    <h2>登录</h2>
+    <form id="loginForm">
+        <div class="form-group">
+            <label for="loginEmail">邮箱:</label>
+            <input type="email" id="loginEmail" required>
+        </div>
+        <div class="form-group">
+            <label for="loginPassword">密码:</label>
+            <input type="password" id="loginPassword" required>
+        </div>
+        <button type="submit">登录</button>
+    </form>
+</div>
+
+<div class="container" id="projectFormContainer">
+    <h2>添加新项目 (请先登录)</h2>
+    <p style="font-size: 12px; color: #555;">(添加前，请先去 GitHub/GitLab 手动获取一个 PAT Token)</p>
+    <form id="projectForm">
+        <div class="form-group">
+            <label for="provider">平台:</label>
+            <select id="provider" required>
+                <option value="github">GitHub</option>
+                <option value="gitlab">GitLab</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="repoFullName">仓库全名 (例如: your-username/your-repo):</label>
+            <input type="text" id="repoFullName" required>
+        </div>
+        <div class="form-group">
+            <label for="accessToken">Access Token (PAT):</label>
+            <input type="password" id="accessToken" required>
+        </div>
+        <button type="submit">添加项目</button>
+    </form>
+</div>
+
+<div id="message" class="container" style="display: none;"></div>
+
+
+<script>
+    // 确保 API_BASE_URL 已设置为 "" (使用同源)
+    const API_BASE_URL = "";
+
+    const messageDiv = document.getElementById('message');
+
+    // --- 注册表单逻辑 (不变) ---
+    document.getElementById('registerForm').addEventListener('submit', async function (event) {
+        event.preventDefault();
+        const email = document.getElementById('regEmail').value;
+        const password = document.getElementById('regPassword').value;
+        const bodyData = { email: email, password: password };
+
+        try {
+            const response = await fetch(API_BASE_URL + '/api/v1/auth/register', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(bodyData)
+            });
+            const data = await response.json();
+            if (response.status === 201) {
+                showMessage('注册成功！请检查您的邮箱完成验证。', 'success');
+            } else {
+                showMessage('注册失败: ' + data.error, 'error');
+            }
+        } catch (err) {
+            showMessage('请求失败，请检查网络或后端服务。', 'error');
+        }
+    });
+
+    // --- 登录表单逻辑 (不变) ---
+    document.getElementById('loginForm').addEventListener('submit', async function (event) {
+        event.preventDefault();
+        const email = document.getElementById('loginEmail').value;
+        const password = document.getElementById('loginPassword').value;
+        const bodyData = { email: email, password: password };
+
+        try {
+            const response = await fetch(API_BASE_URL + '/api/v1/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(bodyData)
+            });
+            const data = await response.json();
+            if (response.status === 200) {
+                const jwtToken = data.token;
+                // 【关键】将 Token 存入浏览器的 localStorage
+                localStorage.setItem('jwtToken', jwtToken);
+                showMessage('登录成功！Token 已保存。现在您可以添加项目了。', 'success');
+            } else {
+                showMessage('登录失败: ' + data.error, 'error');
+            }
+        } catch (err) {
+            showMessage('请求失败，请检查网络或后端服务。', 'error');
+        }
+    });
+
+    // --- 【新增】添加项目表单逻辑 (对应 3.5) ---
+    document.getElementById('projectForm').addEventListener('submit', async function (event) {
+        event.preventDefault();
+
+        // 1. 从 localStorage 获取已保存的 JWT Token
+        const jwtToken = localStorage.getItem('jwtToken');
+        if (!jwtToken) {
+            showMessage('您尚未登录，请先登录后再添加项目。', 'error');
+            return;
+        }
+
+        // 2. 获取表单数据
+        const provider = document.getElementById('provider').value;
+        const repoFullName = document.getElementById('repoFullName').value;
+        const accessToken = document.getElementById('accessToken').value;
+
+        // 3. 准备 Body (这就是 Postman 中的 Body)
+        const bodyData = {
+            provider: provider,
+            repo_full_name: repoFullName,
+            access_token: accessToken
+        };
+
+        try {
+            // 4. 发送 POST 请求
+            const response = await fetch(API_BASE_URL + '/api/v1/projects', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    // 【关键】这就是 Postman 中的 Headers
+                    'Authorization': 'Bearer ' + jwtToken
+                },
+                body: JSON.stringify(bodyData)
+            });
+
+            const data = await response.json();
+
+            if (response.status === 201) {
+                showMessage('项目添加成功！下一步请手动配置 Webhook。', 'success');
+                // 清空表单
+                document.getElementById('projectForm').reset();
+            } else {
+                // 显示后端错误 (例如："This repository is already registered.")
+                showMessage('添加失败: ' + data.error, 'error');
+            }
+        } catch (err) {
+            showMessage('请求失败，请检查网络或后端服务。', 'error');
+        }
+    });
+
+
+    // 辅助函数：用于显示消息
+    function showMessage(msg, type) {
+        messageDiv.textContent = msg;
+        messageDiv.className = 'container ' + type;
+        messageDiv.style.display = 'block';
+
+        // 滚动到消息位置
+        messageDiv.scrollIntoView({ behavior: 'smooth' });
+    }
+</script>
+</body>
+</html>
